@@ -54,7 +54,7 @@ export function classify(records: Transfer[], addresses: Set<string>, threshold:
 }
 
 export function matches(row: Row, query: string, names: Map<string, string>) {
-  return [row.from, row.to, row.hash, names.get(row.from), names.get(row.to)]
+  return [row.from, row.to, row.hash, decimal(row.amount, row.token.decimals, false), decimal(row.amount, row.token.decimals), names.get(row.from), names.get(row.to)]
     .some(field => field?.toLowerCase().includes(query.toLowerCase()))
 }
 
@@ -96,4 +96,15 @@ export function csv(rows: Row[], wallets: Wallet[]) {
     ...rows.map(r => cells([formatTime(r.time), directions[r.direction], names.get(r.from) || '', r.from,
       names.get(r.to) || '', r.to, r.token.symbol, decimal(r.amount, r.token.decimals, false), r.token.address, r.hash])),
   ].join('\r\n')
+}
+
+// Tab-separated for pasting directly into a sheet, with untrusted cells treated as text.
+export function spreadsheetRow(row: Row, names: Map<string, string>) {
+  function text(value: string) {
+    const clean = value.replace(/[\r\n\t]/g, ' ')
+    return /^[\s\u0000-\u001f]*[=+@-]/.test(clean) ? "'" + clean : clean
+  }
+  return [formatTime(row.time), directions[row.direction], names.get(row.from) || '', row.from,
+    names.get(row.to) || '', row.to, row.token.symbol, decimal(row.amount, row.token.decimals, false),
+    row.token.address, row.hash].map(text).join('\t')
 }

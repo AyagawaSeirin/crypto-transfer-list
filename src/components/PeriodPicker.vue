@@ -34,7 +34,6 @@ function setMobileDate(event: Event, side: 0 | 1) {
     <ChevronDown class="picker-down" :size="15"/>
   </div>
   <div class="date-mobile">
-    <CalendarDays :size="16" />
     <input type="date" aria-label="开始日期" :value="period[0]" :max="period[1]" @change="setMobileDate($event, 0)" />
     <span>至</span>
     <input type="date" aria-label="结束日期" :value="period[1]" :min="period[0]" :max="dateKey(new Date())" @change="setMobileDate($event, 1)" />

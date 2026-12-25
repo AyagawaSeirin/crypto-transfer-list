@@ -1,23 +1,19 @@
 <script setup lang="ts">
-import { Copy } from '@lucide/vue'
-import { ElMessage, ElTooltip } from 'element-plus'
+import { ElTooltip } from 'element-plus'
 import { short } from '../lib/wallet'
-const props = defineProps<{ address: string; name?: string; full?: boolean }>()
-async function copy() {
-  try {
-    await navigator.clipboard.writeText(props.address)
-    ElMessage.success('已复制到剪贴板')
-  } catch {
-    ElMessage.info('请手动复制完整内容')
-  }
-}
+import CopyButton from './CopyButton.vue'
+defineProps<{ address: string; name?: string; full?: boolean; field?: string }>()
 </script>
 
 <template>
-  <span class="address-wrap" :class="{ expanded: full }">
-    <ElTooltip :content="address" :disabled="full" :show-after="250" placement="top" popper-class="address-tip">
+  <span v-if="full && name" class="name-line">
+    <span>{{ name }}</span><CopyButton :value="name" field="钱包名称"/>
+  </span>
+  <span class="address-wrap" :class="{ expanded: full, named: name && !full }">
+    <ElTooltip :content="name ? name + ' · ' + address : address" :disabled="full" :show-after="250" placement="top" popper-class="address-tip">
       <span :class="{ mono: full || !name }">{{ full ? address : (name || short(address)) }}</span>
     </ElTooltip>
-    <button class="copy" :aria-label="'复制 ' + address" @click.stop="copy"><Copy :size="14"/></button>
+    <CopyButton v-if="name && !full" :value="name" field="钱包名称" compact-name/>
+    <CopyButton :value="address" :field="field || '钱包地址'"/>
   </span>
 </template>

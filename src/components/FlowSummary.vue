@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { ArrowDownLeft, ArrowUpRight, ChevronDown, Info } from '@lucide/vue'
 import { ElSelect, ElOption, ElTooltip } from 'element-plus'
 import { decimal, summarize, type Row, type Token } from '../lib/ledger'
@@ -10,12 +10,13 @@ import TokenIcon from './TokenIcon.vue'
 
 const props = defineProps<{ busy: boolean; rows: Row[]; tokens: Token[]; period: Period; token: Token }>()
 const emit = defineEmits<{ change: [address: string] }>()
+const expanded = ref(false)
 const stats = computed(() => summarize(props.rows, props.token, props.period))
 const netText = computed(() => (stats.value.net > 0n ? '+' : '') + decimal(stats.value.net, props.token.decimals))
 </script>
 
 <template>
-  <div class="panel overview">
+  <div class="panel overview" :class="{ expanded }">
     <section class="totals">
       <div class="net-title">
         <span>净流入</span>
@@ -40,6 +41,7 @@ const netText = computed(() => (stats.value.net > 0n ? '+' : '') + decimal(stats
         <span>转出总额</span><strong>{{ busy ? '—' : decimal(stats.out, token.decimals) }}</strong>
       </div>
     </section>
+    <button class="toggle-chart" :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? '收起趋势' : '查看转账趋势' }} <ChevronDown :size="15"/></button>
     <FlowChart :stats="stats" :token="token"/>
   </div>
 </template>

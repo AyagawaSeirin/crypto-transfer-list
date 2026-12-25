@@ -1,18 +1,19 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, useTemplateRef, onMounted, onUnmounted, watch } from 'vue'
-import { ElConfigProvider, ElDialog, ElMessage, ElMessageBox, ElTooltip } from 'element-plus'
+import { defineAsyncComponent, ref, shallowRef, useTemplateRef, onMounted, onUnmounted, watch } from 'vue'
+import { ElConfigProvider, ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn.mjs'
-import { Moon, Sun, CircleHelp, Plus, SquarePen, Trash2, Wallet, TriangleAlert, X, Info, RefreshCw } from '@lucide/vue'
+import { Moon, Sun, CircleHelp, Plus, SquarePen, Trash2, Wallet, TriangleAlert, X, RefreshCw } from '@lucide/vue'
 import { label, validAddress, type Wallet as WalletInfo } from './lib/wallet'
-import { loadTransfers, type Progress } from './lib/trongrid'
+import { createTransferLoader, type Progress } from './lib/trongrid'
 import { formatTime, recent, type Period } from './lib/time'
-import { sampleTransfers, sampleWallets } from './lib/demo'
+import CopyButton from './components/CopyButton.vue'
 import type { Transfer } from './lib/ledger'
 import AddressText from './components/AddressText.vue'
 import PeriodPicker from './components/PeriodPicker.vue'
 import WalletImport from './components/WalletImport.vue'
 import Records from './components/Records.vue'
 
+const QuerySpeed = defineAsyncComponent(() => import('./components/QuerySpeed.vue'))
 const storageKey = 'tronflow.wallets.v1'
 function readWallets(): WalletInfo[] {
   try {
@@ -23,7 +24,9 @@ function readWallets(): WalletInfo[] {
 const wallets = ref(readWallets())
 const remember = ref(wallets.value.length > 0)
 const period = ref<Period>(recent(7))
-const demo = computed(() => wallets.value.length === 0)
+const apiKey = ref('')
+const loadTransfers = createTransferLoader()
+const reused = ref(0)
 const records = shallowRef<Transfer[]>([])
 const managing = ref(false)
 const help = ref(false)
@@ -46,25 +49,27 @@ function cancel() {
   stopped.value = true
 }
 onUnmounted(cancel)
-async function query() {
+async function query(refresh = false) {
   cancel()
   stopped.value = false
   errors.value = []
   updated.value = ''
-  if (demo.value) {
-    records.value = sampleTransfers(period.value)
-    return
-  }
+  reused.value = 0
   records.value = []
-  progress.value = { completed: 0, count: 0, pages: 0, failed: [] }
+  if (wallets.value.length) progress.value = { completed: 0, count: 0, pages: 0, failed: [], reused: 0, waiting: false }
   const request = new AbortController()
   controller = request
   try {
-    const result = await loadTransfers(wallets.value, period.value, request.signal, status => { progress.value = status })
+    const result = await loadTransfers(wallets.value, period.value, request.signal, (status, rows) => {
+      if (request.signal.aborted) return
+      progress.value = status
+      if (rows) records.value = rows
+    }, { apiKey: apiKey.value, refresh })
     if (request.signal.aborted) return
     records.value = result.records
     errors.value = result.failed
-    updated.value = formatTime(Date.now())
+    reused.value = result.reused
+    if (wallets.value.length) updated.value = formatTime(Math.min(Date.now(), result.until))
   } catch {
     if (!request.signal.aborted) stopped.value = true
   } finally {
@@ -74,7 +79,10 @@ async function query() {
     }
   }
 }
-onMounted(query)
+onMounted(() => query())
+watch(apiKey, () => {
+  if (progress.value || errors.value.length || stopped.value) query()
+})
 function save(list: WalletInfo[], range: Period, keep: boolean) {
   wallets.value = list
   remember.value = keep && !!list.length
@@ -91,7 +99,7 @@ function save(list: WalletInfo[], range: Period, keep: boolean) {
 }
 async function remove(wallet?: WalletInfo) {
   try {
-    await ElMessageBox.confirm(wallet ? '确定从列表移除“' + label(wallet) + '”吗？' : '确定清空所有钱包并返回示例吗？',
+    await ElMessageBox.confirm(wallet ? '确定从列表移除“' + label(wallet) + '”吗？' : '确定清空所有钱包和当前查询记录吗？',
       '移除钱包', { confirmButtonText: '确认移除', cancelButtonText: '取消', type: 'warning' })
   } catch { return }
   save(wallet ? wallets.value.filter(w => w.address !== wallet.address) : [], period.value, remember.value)
@@ -114,6 +122,7 @@ async function remove(wallet?: WalletInfo) {
             TRC20
           </span>
           <span class="divider"></span>
+          <QuerySpeed v-model="apiKey"/>
           <button class="icon-btn" aria-label="使用帮助" title="使用帮助" @click="help = true"><CircleHelp :size="20"/></button>
           <button class="icon-btn" :aria-label="dark ? '浅色模式' : '深色模式'" :title="dark ? '浅色模式' : '深色模式'" @click="dark = !dark"><Sun v-if="dark" :size="20"/><Moon v-else :size="20"/></button>
         </div>
@@ -122,11 +131,8 @@ async function remove(wallet?: WalletInfo) {
     <main class="container">
       <div class="heading">
         <div class="title-wrap">
-          <h1>{{ managing ? '钱包管理' : '资金概览' }}</h1>
-          <ElTooltip v-if="!managing && demo" content="当前展示模拟转账。点击导入钱包，查询真实链上记录。" placement="bottom" popper-class="explain">
-            <button class="demo" @click="importer?.show()">示例数据 <Info :size="13"/></button>
-          </ElTooltip>
-          <span v-else class="count">{{ wallets.length }} 个钱包</span>
+          <h1>{{ managing ? '钱包管理' : wallets.length ? '资金概览' : '交易总览' }}</h1>
+          <span class="count">{{ wallets.length }} 个钱包</span>
         </div>
         <div class="heading-actions">
           <PeriodPicker v-if="!managing" :model-value="period" @update:model-value="range => { period = range; query() }"/>
@@ -146,7 +152,8 @@ async function remove(wallet?: WalletInfo) {
             <button class="text-btn negative" @click="remove()"><Trash2 :size="15"/>全部移除</button>
           </div>
           <div v-for="w in wallets" :key="w.address" class="wallet-row">
-            <b>{{ w.name || '未命名钱包' }}</b><AddressText :address="w.address" full/>
+            <b class="name-line"><span>{{ w.name || '未命名钱包' }}</span><CopyButton v-if="w.name" :value="w.name" field="钱包名称"/></b>
+            <AddressText :address="w.address" full/>
             <button class="icon-btn" title="移除钱包" aria-label="移除钱包" @click="remove(w)"><Trash2 :size="16"/></button>
           </div>
         </template>
@@ -154,22 +161,25 @@ async function remove(wallet?: WalletInfo) {
       <div v-show="!managing">
         <div v-if="progress" role="status" class="notice">
           <RefreshCw :size="16" class="spinning"/>
-          <span>正在查询 {{ Math.min(progress.completed + 1, wallets.length) }}/{{ wallets.length }} 个钱包，已读取 {{ progress.pages }} 页、{{ progress.count }} 笔转账</span>
+          <div class="progress-text">
+            <span>{{ progress.waiting ? '接口限流，稍后自动重试' : '查询中' }} · 已完成 {{ progress.completed }}/{{ wallets.length }} 个钱包 · {{ progress.count }} 笔转账</span>
+            <progress :value="progress.completed" :max="wallets.length"></progress>
+          </div>
           <button class="text-btn" @click="cancel"><X :size="15"/>取消</button>
         </div>
         <div v-else-if="errors.length || stopped" role="alert" class="notice warning">
           <TriangleAlert :size="17"/>
-          <div v-if="stopped">查询已中止，尚无完整结果。</div>
+          <div v-if="stopped">查询已停止，已保留收到的记录。</div>
           <details v-else>
             <summary>{{ errors.length }} 个钱包未查完，结果可能不完整。{{ errors[0].message }}</summary>
             <p v-for="error in errors" :key="error.wallet.address">{{ label(error.wallet) }} · {{ error.message }}</p>
           </details>
-          <button class="text-btn" @click="query">重新查询</button>
+          <button class="text-btn" @click="query()">继续查询</button>
         </div>
-        <Records :key="String(demo)" :records="records" :wallets="demo ? sampleWallets : wallets"
-          :period="period" :loading="!!progress" :partial="!!errors.length || stopped" :demo="demo" :updated="updated"
-          @refresh="query" @import="importer?.show()" @extend="period = recent(30); query()"/>
-        <footer>{{ demo ? '当前为示例数据，导入钱包后查看真实转账' : '数据来自 TronGrid · 仅显示已确认的 TRC20 转账' }}<span v-if="updated"> · 更新于 {{ updated }}</span></footer>
+        <Records :records="records" :wallets="wallets" :dark="dark"
+          :period="period" :loading="!!progress" :partial="!!errors.length || stopped" :updated="updated"
+          @refresh="query(true)" @import="importer?.show()" @range="range => { period = range; query() }"/>
+        <footer>数据来自 TronGrid · 仅显示已确认的 TRC20 转账<span v-if="updated"> · 查询截至 {{ updated }}</span><span v-if="reused"> · 已复用 {{ reused }} 个钱包的查询结果</span></footer>
       </div>
     </main>
     <WalletImport ref="importer" :period="period" :existing="wallets" :remember="remember" @save="save"/>
@@ -181,6 +191,10 @@ async function remove(wallet?: WalletInfo) {
         <p>按设备本地时间查询已确认的 TRC20 转账。概览按单个代币合约统计，跟随钱包和小额筛选。所选钱包之间的转账归为内部转账，不计入收支。搜索及方向筛选只影响明细和导出。</p>
         <h3>如何核对交易？</h3>
         <p>点击记录可查看完整地址和代币合约，点击真实交易哈希可打开 TRONSCAN。相同符号可能对应不同代币，请核对合约。数据由 TronGrid 提供，可能有延迟或限流。点击刷新可重新获取。</p>
+        <h3>如何置顶查账？</h3>
+        <p>在「转账记录」点击「置顶窗口」。保留主页面，切换到 Excel 后即可对照记录。点击数量可复制数值，展开记录可复制整行。不支持画中画的浏览器会打开普通小窗。</p>
+        <h3>如何加快查询？</h3>
+        <p>每页查完即显示。切换日期会复用本页已查过的范围，点击刷新可获取最新数据。可在「查询加速」临时使用自己的 TronGrid API Key。</p>
         <h3>数据保存在哪里？</h3>
         <p>查询时浏览器向 TronGrid 发送地址和时间范围，钱包名仅在本地使用。默认关闭页面后清除，勾选记住钱包后会保存在此浏览器，下次打开自动查询。无需连接钱包或提供私钥。</p>
       </div>
