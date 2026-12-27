@@ -57,6 +57,7 @@ article { border-bottom: 1px solid var(--line); }
 .amount { align-items: flex-end; text-align: right; overflow-wrap: anywhere; }
 .amount strong { font-size: 15px; line-height: 1.2; max-width: 100%; }
 .amount small { max-width: 100%; }
+.amount small span { min-width: 0; }
 .more { background: var(--faint); padding: 8px 13px 11px; }
 .more > button { display: grid; grid-template-columns: 62px minmax(0, 1fr) 15px; width: 100%; font-size: 12px; text-align: left; padding: 5px 0; color: var(--hint); }
 .copy-name b { color: var(--text); font-weight: 550; overflow-wrap: anywhere; }
@@ -84,3 +85,7 @@ code { line-break: anywhere; overflow-wrap: anywhere; font-size: 12px; color: va
   .entry { grid-template-columns: minmax(0, 1fr) 35%; }
 }
 @media(max-height: 370px) { header { position: static; } }
+@media(max-width: 440px) {
+  .dropdowns { display: grid; grid-template-columns: 1fr 1fr; }
+  .dropdowns select { width: 100%; }
+}

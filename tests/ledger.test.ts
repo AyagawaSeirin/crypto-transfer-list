@@ -4,7 +4,7 @@ import { parseWallets, validAddress } from '../src/lib/wallet.ts'
 import { sampleWallets } from './fixtures.ts'
 import { classify, csv, decimal, matches, minimum, spreadsheetRow, summarize, USDT } from '../src/lib/ledger.ts'
 import { bounds, midnight, recent, type Period } from '../src/lib/time.ts'
-import { createTransferLoader } from '../src/lib/trongrid.ts'
+import { createTransferLoader } from '../src/lib/transfers.ts'
 
 const [a, b, c] = sampleWallets.map(w => w.address)
 const period: Period = ['2025-02-28', '2025-03-02']
@@ -166,9 +166,10 @@ test('cancelling a batch keeps completed wallets reusable and never caches incom
   assert.equal(calls.length, 3)
 })
 
-test('spreadsheet copy preserves ten columns and sanitizes formula-like wallet names', () => {
+test('spreadsheet copy preserves existing columns and includes the network and sanitizes formula-like wallet names', () => {
   const values = spreadsheetRow({ ...row, direction: 'out' }, new Map([[a, '=name\t123\n']])).split('\t')
-  assert.equal(values.length, 10)
+  assert.equal(values.length, 11)
+  assert.equal(values[10], 'TRC20')
   assert.equal(values[2], "'=name 123 ")
   assert.equal(values[7], '1')
 })

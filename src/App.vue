@@ -3,9 +3,10 @@ import { defineAsyncComponent, ref, shallowRef, useTemplateRef, onMounted, onUnm
 import { ElConfigProvider, ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn.mjs'
 import { Moon, Sun, CircleHelp, Plus, SquarePen, Trash2, Wallet, TriangleAlert, X, RefreshCw } from '@lucide/vue'
-import { label, validAddress, type Wallet as WalletInfo } from './lib/wallet'
-import { createTransferLoader, type Progress } from './lib/trongrid'
+import { label, chainOf, restoreWallets, type Wallet as WalletInfo } from './lib/wallet'
+import { createTransferLoader, type Progress } from './lib/transfers'
 import { formatTime, recent, type Period } from './lib/time'
+import ChainLabel from './components/ChainLabel.vue'
 import CopyButton from './components/CopyButton.vue'
 import type { Transfer } from './lib/ledger'
 import AddressText from './components/AddressText.vue'
@@ -18,7 +19,7 @@ const storageKey = 'tronflow.wallets.v1'
 function readWallets(): WalletInfo[] {
   try {
     const list = JSON.parse(localStorage.getItem(storageKey) || '[]')
-    return Array.isArray(list) ? list.filter(w => w && typeof w.name === 'string' && validAddress(w.address)) : []
+    return restoreWallets(list)
   } catch { return [] }
 }
 const wallets = ref(readWallets())
@@ -117,10 +118,7 @@ async function remove(wallet?: WalletInfo) {
           <button :class="{current: managing}" @click="managing = true">钱包管理</button>
         </nav>
         <div class="header-actions">
-          <span class="network" title="TRON 主网">
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#ed3037" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="m2 2 15 2.9 5 4-12 13.2L2 2Zm0 0 11 8 9-1.1M10 22.1 13 10l4-5.1"/></svg>
-            TRC20
-          </span>
+          <div class="networks"><ChainLabel chain="TRC20"/><ChainLabel chain="ERC20"/></div>
           <span class="divider"></span>
           <QuerySpeed v-model="apiKey"/>
           <button class="icon-btn" aria-label="使用帮助" title="使用帮助" @click="help = true"><CircleHelp :size="20"/></button>
@@ -143,7 +141,7 @@ async function remove(wallet?: WalletInfo) {
       <section v-show="managing" class="panel manage">
         <div v-if="!wallets.length" class="empty">
           <Wallet :size="36"/><strong>还没有导入钱包</strong>
-          <p>每行粘贴一个地址，或同时粘贴钱包名称和地址。</p>
+          <p>每行粘贴一个地址，支持 TRC20 和 ERC20 混合导入。</p>
           <button class="btn primary" @click="importer?.show()">导入钱包</button>
         </div>
         <template v-else>
@@ -153,7 +151,7 @@ async function remove(wallet?: WalletInfo) {
           </div>
           <div v-for="w in wallets" :key="w.address" class="wallet-row">
             <b class="name-line"><span>{{ w.name || '未命名钱包' }}</span><CopyButton v-if="w.name" :value="w.name" field="钱包名称"/></b>
-            <AddressText :address="w.address" full/>
+            <ChainLabel :chain="chainOf(w.address)"/><AddressText :address="w.address" full/>
             <button class="icon-btn" title="移除钱包" aria-label="移除钱包" @click="remove(w)"><Trash2 :size="16"/></button>
           </div>
         </template>
@@ -172,31 +170,31 @@ async function remove(wallet?: WalletInfo) {
           <div v-if="stopped">查询已停止，已保留收到的记录。</div>
           <details v-else>
             <summary>{{ errors.length }} 个钱包未查完，结果可能不完整。{{ errors[0].message }}</summary>
-            <p v-for="error in errors" :key="error.wallet.address">{{ label(error.wallet) }} · {{ error.message }}</p>
+            <p v-for="error in errors" :key="error.wallet.address">{{ chainOf(error.wallet.address) }} · {{ label(error.wallet) }} · {{ error.message }}</p>
           </details>
           <button class="text-btn" @click="query()">继续查询</button>
         </div>
         <Records :records="records" :wallets="wallets" :dark="dark"
           :period="period" :loading="!!progress" :partial="!!errors.length || stopped" :updated="updated"
           @refresh="query(true)" @import="importer?.show()" @range="range => { period = range; query() }"/>
-        <footer>数据来自 TronGrid · 仅显示已确认的 TRC20 转账<span v-if="updated"> · 查询截至 {{ updated }}</span><span v-if="reused"> · 已复用 {{ reused }} 个钱包的查询结果</span></footer>
+        <footer>TRON · TronGrid　/　Ethereum · Routescan<span v-if="updated"> · 查询截至 {{ updated }}</span><span v-if="reused"> · 已复用 {{ reused }} 个钱包的查询结果</span></footer>
       </div>
     </main>
     <WalletImport ref="importer" :period="period" :existing="wallets" :remember="remember" @save="save"/>
     <ElDialog v-model="help" title="使用帮助" width="535px" align-center>
       <div class="help">
         <h3>如何查询钱包？</h3>
-        <p>点击「导入钱包」，每行粘贴一个 TRON 地址，或粘贴名称和地址两列。支持 Markdown 表格。选择日期后点击「开始查询」。多次导入会合并地址，可在「钱包管理」修改或移除。</p>
+        <p>点击「导入钱包」，每行粘贴一个地址，或粘贴名称和地址两列，支持 Markdown 表格。T 开头的地址查询 TRON 主网 TRC20，0x 加 40 位十六进制的地址统一查询以太坊主网 ERC20。仅凭地址无法区分其他 EVM 网络。选择日期后点击「开始查询」。多次导入会合并地址，可在「钱包管理」修改或移除。</p>
         <h3>如何查看收支？</h3>
-        <p>按设备本地时间查询已确认的 TRC20 转账。概览按单个代币合约统计，跟随钱包和小额筛选。所选钱包之间的转账归为内部转账，不计入收支。搜索及方向筛选只影响明细和导出。</p>
+        <p>按设备本地时间查询两条链的代币转账。选择链可同时筛选概览和明细。概览按单个代币合约统计，不同链的同名代币单独显示。所选钱包之间的转账归为内部转账，不计入收支。搜索及方向筛选只影响明细和导出。</p>
         <h3>如何核对交易？</h3>
-        <p>点击记录可查看完整地址和代币合约，点击真实交易哈希可打开 TRONSCAN。相同符号可能对应不同代币，请核对合约。数据由 TronGrid 提供，可能有延迟或限流。点击刷新可重新获取。</p>
+        <p>点击记录可查看完整地址和代币合约，点击交易哈希可打开 TRONSCAN 或 Etherscan。相同符号可能对应不同代币，请核对合约。数据由 TronGrid 和 Routescan 提供，可能有延迟或限流。点击刷新可重新获取。</p>
         <h3>如何置顶查账？</h3>
         <p>在「转账记录」点击「置顶窗口」。保留主页面，切换到 Excel 后即可对照记录。点击数量可复制数值，展开记录可复制整行。不支持画中画的浏览器会打开普通小窗。</p>
         <h3>如何加快查询？</h3>
-        <p>每页查完即显示。切换日期会复用本页已查过的范围，点击刷新可获取最新数据。可在「查询加速」临时使用自己的 TronGrid API Key。</p>
+        <p>每页查完即显示。切换日期会复用本页已查过的范围，点击刷新可获取最新数据。可在「查询加速」临时使用自己的 TronGrid API Key 加速 TRC20 查询。</p>
         <h3>数据保存在哪里？</h3>
-        <p>查询时浏览器向 TronGrid 发送地址和时间范围，钱包名仅在本地使用。默认关闭页面后清除，勾选记住钱包后会保存在此浏览器，下次打开自动查询。无需连接钱包或提供私钥。</p>
+        <p>查询时浏览器按链向 TronGrid 或 Routescan 发送对应的地址和时间范围。钱包名只在本地使用，TronGrid API Key 仅发给 TronGrid。默认关闭页面后清除，勾选记住钱包后会保存在此浏览器，下次打开自动查询。无需连接钱包或提供私钥。</p>
       </div>
     </ElDialog>
   </ElConfigProvider>

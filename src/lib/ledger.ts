@@ -1,8 +1,17 @@
 import { formatTime, midnight, dayAfter, dateKey, type Period } from './time.ts'
-import type { Wallet } from './wallet.ts'
+import { chainOf, type Wallet } from './wallet.ts'
 
 export const USDT = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'
 export const USDC = 'TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8'
+
+export const ETH_USDT = '0xdac17f958d2ee523a2206206994597c13d831ec7'
+export const ETH_USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'
+
+export function explorer(hash: string) {
+  return hash.startsWith('0x')
+    ? { name: 'Etherscan', url: 'https://etherscan.io/tx/' + hash }
+    : { name: 'TRONSCAN', url: 'https://tronscan.org/#/transaction/' + hash }
+}
 
 export interface Token {
   address: string
@@ -85,6 +94,12 @@ export function summarize(rows: Row[], token: Token, period: Period) {
   return { ...totals, net: totals.in - totals.out, buckets }
 }
 
+function columns(row: Row, names: Map<string, string>) {
+  return [formatTime(row.time), directions[row.direction], names.get(row.from) || '', row.from,
+    names.get(row.to) || '', row.to, row.token.symbol, decimal(row.amount, row.token.decimals, false),
+    row.token.address, row.hash, chainOf(row.token.address)]
+}
+
 export function csv(rows: Row[], wallets: Wallet[]) {
   const names = new Map(wallets.map(w => [w.address, w.name]))
   const cells = (fields: string[]) => fields.map(field => {
@@ -92,19 +107,16 @@ export function csv(rows: Row[], wallets: Wallet[]) {
     return '"' + safe.replaceAll('"', '""') + '"'
   }).join(',')
   return '\uFEFF' + [
-    cells(['时间（本地）', '方向', '发送方名称', '发送地址', '接收方名称', '接收地址', '币种', '数量', '合约地址', '交易哈希']),
-    ...rows.map(r => cells([formatTime(r.time), directions[r.direction], names.get(r.from) || '', r.from,
-      names.get(r.to) || '', r.to, r.token.symbol, decimal(r.amount, r.token.decimals, false), r.token.address, r.hash])),
+    cells(['时间（本地）', '方向', '发送方名称', '发送地址', '接收方名称', '接收地址', '币种', '数量', '合约地址', '交易哈希', '链']),
+    ...rows.map(r => cells(columns(r, names))),
   ].join('\r\n')
 }
 
-// Tab-separated for pasting directly into a sheet, with untrusted cells treated as text.
+// Keep the original ten columns in place and append the network for accounting sheets.
 export function spreadsheetRow(row: Row, names: Map<string, string>) {
   function text(value: string) {
     const clean = value.replace(/[\r\n\t]/g, ' ')
     return /^[\s\u0000-\u001f]*[=+@-]/.test(clean) ? "'" + clean : clean
   }
-  return [formatTime(row.time), directions[row.direction], names.get(row.from) || '', row.from,
-    names.get(row.to) || '', row.to, row.token.symbol, decimal(row.amount, row.token.decimals, false),
-    row.token.address, row.hash].map(text).join('\t')
+  return columns(row, names).map(text).join('\t')
 }

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { sampleWallets } from './fixtures'
-import { USDC, USDT } from '../src/lib/ledger'
+import { ETH_USDT, USDC, USDT } from '../src/lib/ledger'
 
 async function importRecords(page: Page) {
   const [a, b] = sampleWallets.map(w => w.address)
@@ -55,7 +55,7 @@ test('filters, threshold, chart, detail, sort and CSV follow the selected scope'
   await page.getByText('清空筛选').click()
   await page.locator('.search input').fill('主钱包')
   await expect(count).toHaveText('4 笔')
-  await page.locator('.transactions tbody tr').first().click()
+  await page.locator('.transactions tbody .timestamp').first().click()
   await expect(page.locator('.details')).toContainText('代币合约')
   await page.keyboard.press('Escape')
   const download = page.waitForEvent('download')
@@ -217,4 +217,64 @@ test('names and raw addresses have independent clipboard actions in list, detail
   await copied('主钱包')
   await page.locator('.wallet-row ' + addressButton).click()
   await copied(sampleWallets[0].address)
+})
+
+test('mixed import, chain filter, same-symbol totals, explorer links, PiP sync and remembered wallets', async ({ page, context }) => {
+  const [tron, peer] = sampleWallets.map(w => w.address)
+  const eth = '0x' + 'aB'.repeat(20)
+  const ethHash = '0x' + 'f'.repeat(64)
+  const time = Math.floor(Date.now() / 1000) - 60
+  const requests: string[] = []
+  await page.route('https://api.trongrid.io/**', async route => {
+    requests.push(route.request().url())
+    await route.fulfill({ json: { success: true, data: [{
+      type: 'Transfer', transaction_id: '1'.repeat(64), from: tron, to: peer, value: '8750000',
+      block_timestamp: (time - 60) * 1000, token_info: { symbol: 'USDT', decimals: 6, address: USDT },
+    }] } })
+  })
+  await page.route('https://api.routescan.io/**', async route => {
+    requests.push(route.request().url())
+    const params = new URL(route.request().url()).searchParams
+    const result = params.get('module') === 'block' ? '1234' : [{
+      blockNumber: '1234', timeStamp: String(time), hash: ethHash, from: '0x' + '9'.repeat(40),
+      to: eth, value: '12250000', contractAddress: ETH_USDT, tokenDecimal: '6', tokenSymbol: 'USDT',
+    }]
+    await route.fulfill({ json: { status: '1', result } })
+  })
+  await page.goto('/')
+  await page.locator('.import').click()
+  await page.locator('#wallet-input').fill('收款一 | ' + tron + '\n收款二\t' + eth + '\n' + eth.toLowerCase())
+  await expect(page.locator('.import-info')).toContainText('TRC20 1 个 · ERC20 1 个')
+  await page.locator('.el-checkbox').click()
+  await page.getByText('开始查询').click()
+  await expect(page.locator('.records .count')).toHaveText('2 笔')
+  await expect(page.locator('.coin-name small')).toHaveText(['ERC20', 'TRC20'])
+  await expect(page.locator('.net-number')).toHaveText('-8.75')
+  await page.locator('.chain-select').click()
+  await page.getByRole('option', { name: 'ERC20', exact: true }).click()
+  await expect(page.locator('.records .count')).toHaveText('1 笔')
+  await expect(page.locator('.net-number')).toHaveText('+12.25')
+  await expect(page.locator('.hash-link')).toHaveAttribute('href', 'https://etherscan.io/tx/' + ethHash)
+  await page.locator('.timestamp').click()
+  await expect(page.locator('.details')).toContainText('Ethereum · ERC20')
+  await expect(page.getByRole('button', { name: '复制钱包名称', exact: true }).last()).toBeVisible()
+  await page.keyboard.press('Escape')
+  const popup = context.waitForEvent('page')
+  await page.locator('.pin').click()
+  const panel = await popup
+  await panel.setViewportSize({ width: 375, height: 550 })
+  await panel.getByText('筛选', { exact: true }).click()
+  await expect(panel.getByLabel('选择链')).toHaveValue('ERC20')
+  await expect(panel.locator('.amount small')).toContainText('USDT · ERC20')
+  await panel.getByLabel('选择链').selectOption('TRC20')
+  await expect(page.locator('.hash-link')).toHaveAttribute('href', /tronscan.org/)
+  await expect(page.locator('.net-number')).toHaveText('-8.75')
+  await panel.getByLabel('选择链').selectOption('')
+  await expect(page.locator('.records .count')).toHaveText('2 笔')
+  expect(requests).toHaveLength(4)
+  await panel.close()
+  await page.reload()
+  await expect(page.locator('.records .count')).toHaveText('2 笔')
+  await page.getByRole('button', { name: '钱包管理' }).click()
+  await expect(page.locator('.wallet-row .network')).toHaveText(['TRC20', 'ERC20'])
 })

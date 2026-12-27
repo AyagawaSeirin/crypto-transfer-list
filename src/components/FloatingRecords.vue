@@ -2,8 +2,8 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ArrowDown, ArrowUp, ArrowRight, Check, ChevronDown, Copy, ExternalLink, Pin, PinOff, RefreshCw, Search, SlidersHorizontal } from '@lucide/vue'
 import { ElMessage } from 'element-plus'
-import { decimal, directions, spreadsheetRow, type Direction, type Row, type Token } from '../lib/ledger'
-import { short, label, type Wallet } from '../lib/wallet'
+import { decimal, directions, explorer, spreadsheetRow, type Direction, type Row, type Token } from '../lib/ledger'
+import { short, label, chains, chainOf, type Chain, type Wallet } from '../lib/wallet'
 import { dateKey, formatTime, type Period } from '../lib/time'
 import styles from './floating.css?inline'
 
@@ -15,6 +15,7 @@ const props = defineProps<{
   dark: boolean; period: Period; loading: boolean; partial: boolean; cutoff: string
 }>()
 const emit = defineEmits<{ refresh: []; range: [range: Period]; reset: [] }>()
+const chain = defineModel<Chain | ''>('chain', { required: true })
 const search = defineModel<string>('search', { required: true })
 const direction = defineModel<Direction | ''>('direction', { required: true })
 const wallet = defineModel<string>('wallet', { required: true })
@@ -31,7 +32,7 @@ const expanded = ref('')
 const copied = ref('')
 const lastRow = ref('')
 const error = ref('')
-const active = computed(() => Boolean(wallet.value || asset.value || direction.value || hideDust.value))
+const active = computed(() => Boolean(chain.value || wallet.value || asset.value || direction.value || hideDust.value))
 const visible = computed(() => props.rows.slice(0, limit.value))
 let popup: Window | undefined
 let clearCopy: number | undefined
@@ -84,7 +85,7 @@ onBeforeUnmount(() => {
   close()
 })
 watch(() => props.period, period => { draft.value = [...period] })
-watch([search, direction, wallet, asset, ascending, hideDust, () => props.period], () => {
+watch([chain, search, direction, wallet, asset, ascending, hideDust, () => props.period], () => {
   limit.value = 50
   expanded.value = ''
   popup?.scrollTo(0, 0)
@@ -113,7 +114,7 @@ async function copy(row: Row, value: string, field: string) {
 </script>
 
 <template>
-  <button class="btn pin" :aria-pressed="!!target" :disabled="!wallets.length" @click="toggle"
+  <button class="btn pin" :aria-pressed="!!target" @click="toggle"
     :title="target ? '关闭小窗' : '在桌面上方查看转账记录'">
     <PinOff v-if="target" :size="16"/><Pin v-else :size="16"/>
     <span>{{ target ? '关闭小窗' : '置顶窗口' }}</span>
@@ -139,13 +140,17 @@ async function copy(row: Row, value: string, field: string) {
             <button>查询</button>
           </form>
           <div class="dropdowns">
+            <select v-model="chain" aria-label="选择链">
+              <option value="">全部链</option>
+              <option v-for="network in chains" :key="network" :value="network">{{ network }}</option>
+            </select>
             <select v-model="wallet" aria-label="选择钱包">
               <option value="">全部钱包</option>
-              <option v-for="w in wallets" :key="w.address" :value="w.address">{{ label(w) }}</option>
+              <option v-for="w in wallets" :key="w.address" :value="w.address">{{ label(w) }} · {{ chainOf(w.address) }}</option>
             </select>
             <select v-model="asset" aria-label="选择币种">
               <option value="">全部币种</option>
-              <option v-for="t in tokens" :key="t.address" :value="t.address">{{ t.symbol }} · {{ short(t.address, 4, 4) }}</option>
+              <option v-for="t in tokens" :key="t.address" :value="t.address">{{ t.symbol }} · {{ chainOf(t.address) }} · {{ short(t.address, 4, 4) }}</option>
             </select>
             <select v-model="direction" aria-label="选择方向">
               <option value="">全部方向</option>
@@ -171,7 +176,7 @@ async function copy(row: Row, value: string, field: string) {
           </button>
           <button :class="['amount', row.direction]" title="复制转账数量（不含方向和千位分隔符）" @click="copy(row, decimal(row.amount, row.token.decimals, false), '数量')">
             <strong>{{ row.direction === 'in' ? '+' : row.direction === 'out' ? '−' : '' }}{{ decimal(row.amount, row.token.decimals) }}</strong>
-            <small>{{ row.token.symbol }} <Check v-if="lastRow === row.id && copied === '数量'" :size="13"/><Copy v-else :size="12"/></small>
+            <small><span>{{ row.token.symbol }} · {{ chainOf(row.token.address) }}</span> <Check v-if="lastRow === row.id && copied === '数量'" :size="13"/><Copy v-else :size="12"/></small>
           </button>
         </div>
         <div class="more" v-if="expanded === row.id">
@@ -185,7 +190,7 @@ async function copy(row: Row, value: string, field: string) {
             </button>
           </template>
           <div class="options">
-            <a :href="'https://tronscan.org/#/transaction/' + row.hash" target="_blank" rel="noopener noreferrer">TRONSCAN <ExternalLink :size="13"/></a>
+            <a :href="explorer(row.hash).url" target="_blank" rel="noopener noreferrer">{{ explorer(row.hash).name }} <ExternalLink :size="13"/></a>
             <button class="paste" @click="copy(row, spreadsheetRow(row, names), '整行')"><Copy :size="14"/>复制整行到 Excel</button>
           </div>
         </div>
